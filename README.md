@@ -20,7 +20,9 @@ tables are cached across puzzles of the same size.
 Before propagation, longest paths through the inequality graph bound each
 cell's minimum and maximum. This pass is skipped when there are no
 inequalities. A boolean array avoids duplicate entries in the propagation
-queue.
+queue. Empty inequality adjacency lists skip both iteration and bound lookups.
+Dirty-unit scans track values in unresolved cells, so they avoid a second scan
+when all unique values are already fixed singletons.
 
 Search branches on a cell with the fewest candidates, tries values in a
 deterministic ascending order, and backtracks on contradiction. Branches copy
@@ -82,33 +84,36 @@ Fresh-process timings include interpreter startup, parsing, solving, and output.
 Each run uses `python3 -P -s` from a working directory outside the submission;
 outputs are checked for validity, exact reference bytes, and repeatability.
 
-The final fresh-process benchmark used one warmup and **11 measured runs per
+The final fresh-process benchmark used one warmup and **15 measured runs per
 file**. Times are milliseconds; CPU is the median user-plus-system CPU time
 and wall time includes scheduling delays on this shared machine.
 
 | File / batch | Puzzles | Median CPU | Median wall | Maximum wall |
 | --- | ---: | ---: | ---: | ---: |
-| `ex1-brief` | 1 | 19.63 | 21.16 | 32.80 |
-| `ex2-edges` | 9 | 21.78 | 21.99 | 25.43 |
-| `p1-practice` | 31 | 26.23 | 26.46 | 30.79 |
-| Extra clues | 25 | 23.20 | 23.44 | 30.65 |
-| Hard 8×8 | 8 | 22.56 | 22.81 | 24.81 |
-| Many-inequality 8×8 | 20 | 25.14 | 25.50 | 57.31 |
-| Minimal 8×8, batch A | 32 | 28.04 | 29.79 | 41.59 |
-| Minimal 8×8, batch B | 32 | 26.35 | 26.58 | 45.41 |
-| Mixed sizes, batch A | 30 | 24.94 | 25.12 | 96.17 |
-| Mixed sizes, batch B | 30 | 25.56 | 26.11 | 28.07 |
-| Mostly 7×7 | 30 | 23.35 | 23.62 | 30.25 |
-| No inequalities | 30 | 23.79 | 24.47 | 26.98 |
-| Small mixed sizes | 24 | 20.65 | 20.92 | 22.04 |
+| `ex1-brief` | 1 | 18.56 | 18.71 | 19.77 |
+| `ex2-edges` | 9 | 20.44 | 20.61 | 21.03 |
+| `p1-practice` | 31 | 25.72 | 25.93 | 27.37 |
+| Extra clues | 25 | 23.03 | 23.32 | 24.21 |
+| Hard 8×8 | 8 | 22.46 | 22.70 | 26.60 |
+| Many-inequality 8×8 | 20 | 24.82 | 25.03 | 26.34 |
+| Minimal 8×8, batch A | 32 | 27.62 | 28.24 | 31.68 |
+| Minimal 8×8, batch B | 32 | 26.75 | 27.03 | 33.89 |
+| Mixed sizes, batch A | 30 | 26.07 | 26.41 | 35.12 |
+| Mixed sizes, batch B | 30 | 24.68 | 24.96 | 27.00 |
+| Mostly 7×7 | 30 | 22.03 | 22.29 | 23.43 |
+| No inequalities | 30 | 23.01 | 23.30 | 23.95 |
+| Small mixed sizes | 24 | 20.13 | 20.33 | 23.19 |
 
-The slowest measured synthetic run was **0.0962 seconds**, well below the
+The slowest measured synthetic run was **0.0351 seconds**, well below the
 1.9-second cap on this machine. A separately measured do-nothing Python process
 used 19.55 ms median CPU over 31 runs. Timings above include startup and have
-not had that control subtracted. Reports are `../work/final-public.json` and
-`../work/final-synthetic.json`.
+not had that control subtracted. Reports are `../work/review-final-public.json`
+and `../work/review-final-synthetic.json`. These are local timings, not grader
+measurements, and should not be compared across sessions as paired trials.
 
-Optimization proceeded through multiple measured iterations. In-process CPU
+The initial optimization proceeded through multiple measured iterations.
+The following table records that earlier experiment, before the review-driven
+changes described below. In-process CPU
 measurements isolate solving from interpreter startup. Each candidate was
 checked against all public references and all 120 generated solutions. The
 synthetic comparison used 30 repetitions of the 120-puzzle corpus and 50 of
@@ -134,15 +139,101 @@ not establish a statistically significant advantage on make.fun's graders.
 Detailed iteration evidence and experimental variants remain in `../work/`,
 outside the three-file submission.
 
+### Second-model review: measured decisions
+
+Every actionable review suggestion was implemented as a local experimental
+variant or checked as an already-present behavior. All variants were checked
+against the 41 public and 120 generated solutions. Solve-only timings below
+are median CPU milliseconds from 30 randomly interleaved repetitions on the
+same interpreter. Small, mixed results are not treated as improvements.
+
+| Proposal | Public 41 | Corpus 120 | Decision |
+| --- | ---: | ---: | --- |
+| Current pre-review solver | 6.914 | 17.546 | Comparison baseline |
+| Trail undo instead of domain copies | 7.818 | 20.468 | Reject; keep copies |
+| Reuse queue markers with epoch stamps | 6.933 | 17.590 | Reject; no reliable gain |
+| Reuse queue markers, clean up in `finally` | 6.896 | 17.570 | Reject; mixed result |
+| Bind `queue.append` / `pop` locally | 7.026 | 17.535 | Reject; no consistent gain |
+| Bind domain `__getitem__` / `__setitem__` | 8.200 | 20.933 | Reject overhead |
+| Guard empty successor/predecessor lists | 6.736 | 16.944 | Keep; confirm below |
+| Pack/unpack per-cell metadata | 7.142 | 18.437 | Reject overhead |
+| Restrict hidden-single second scan to unresolved values | 6.802 | 17.035 | Keep; confirm below |
+| Eagerly reject multi-unique domains even if unchanged | 7.229 | 18.370 | Reject; only earlier contradiction detection |
+| MRV using `range` and indexed domains | 6.891 | 17.486 | Keep existing `enumerate`; marginal |
+| MRV using `int.bit_count()` | 6.987 | 17.653 | Keep count lookup table |
+| MRV using both range and bit-count | 6.873 | 17.530 | Reject; no consistent useful gain |
+| MRV ties by inequality degree | 8.281 | 19.250 | Reject |
+
+The two retained changes were confirmed together in **80 interleaved
+repetitions**, including the hard-eight and no-inequality batches:
+
+| Dataset | Pre-review median CPU | Revised median CPU | Reduction |
+| --- | ---: | ---: | ---: |
+| Public 41 | 7.045 ms | 6.582 ms | 6.6% |
+| Corpus 120 | 17.878 ms | 16.415 ms | 8.2% |
+| Hard eight | 3.536 ms | 3.312 ms | 6.3% |
+| No inequalities, 30 | 3.407 ms | 3.087 ms | 9.4% |
+
+Adding range-based MRV to that combination changed the public/corpus medians
+only to 6.546/16.389 ms; this sub-1% difference did not justify another change.
+These are repeatable local measurements, not a significance claim about
+Python 3.13 or the competition graders. Evidence is in `../work/review-perf.json`
+and `../work/review-perf-confirm.json`.
+
+Correctness, input handling, and output proposals were also evaluated:
+
+- **Duplicate inequalities were already correct.** The adjacency lists retain
+  every duplicate, so indegree is decremented as many times as it is incremented.
+  All 119 public/corpus puzzles with inequalities pass with every edge tripled.
+  Set deduplication changed public/corpus solve medians from 6.880/17.569 to
+  7.032/17.861 ms; order-preserving deduplication gave 6.965/17.535 ms. Neither
+  was retained: no correctness repair and no consistent performance win.
+- **Hidden singles and inequality masks were sound.** All 50,625 four-cell
+  nonempty-domain combinations were checked against the 24 value permutations;
+  no valid assignment is pruned, and the optimized hidden-single scan makes
+  identical deductions. Checking 491 lookup masks and all 86,309 domain pairs
+  for sizes 4–8 confirms that bound pruning removes exactly the unsupported
+  values for each strict binary inequality. Interior holes need no extra
+  binary arc-consistency work for this relation. An unchanged multi-unique
+  domain can delay contradiction detection; search remains complete.
+- **Explicit given-range validation was not needed for the contract.** The
+  current solver already rejects all 20 tested negative/too-large givens with
+  `ValueError`. A range guard changed public/corpus solve medians to
+  6.941/17.730 ms versus 6.880/17.569 ms. No guard was added.
+- **Sorting filenames and improving the empty-directory error were rejected.**
+  The contract supplies exactly one input file; no input or multiple inputs
+  are outside it. Selecting from a sorted list took 7.420 microseconds versus
+  7.300 for the current method. Whole-main public/synthetic medians were mixed:
+  7.835/48.235 ms versus 7.865/48.689 ms. There is no valid-input correctness fix
+  or dependable speed gain, and output remains deterministic for valid inputs.
+- **Keep the existing parser and output joins.** Formatting the public and
+  corpus solutions alone took 0.884 ms using list slices and `map(str)`, versus
+  1.067 ms with indexed generators and 0.943 ms after conversion to a memoryview.
+  Whole-main public/synthetic medians were 7.865/48.689 ms for the baseline,
+  8.055/47.857 ms for indexed output, and 8.113/47.710 ms for memoryviews: mixed,
+  not reliable improvements. A separate 24-run experiment found preallocated
+  rows at 8.047/48.336 ms and puzzle chunks at 8.064/48.162 ms versus
+  8.149/48.129 ms for its baseline. Both lost on synthetic files, so neither
+  was retained. `map(int, data.split())` was already present.
+
+The whole-main experiments run every public file and every synthetic batch,
+with actual file I/O and byte-exact checks. They use 11 interleaved measured
+repetitions (24 for the preallocation/chunk experiment), without interpreter
+startup; solve-validation candidates use 30. Detailed results are in
+`../work/review-checks.json`, `../work/review-io-extra.json`, and
+`../work/review-validation.json`. Full public, corpus, fuzz, and review-specific
+checks were rerun after integrating the two solver changes.
+
 To reproduce the local checks from the parent workspace:
 
 ```sh
 python3 work/generate.py
 python3 work/fuzz.py
 python3 work/validate_corpus.py
-python3 work/validate.py --reps 11 --report work/final-public.json
+python3 work/review_validate.py
+python3 work/validate.py --reps 15 --report work/review-final-public.json
 python3 work/validate.py --inputs work/data/input \
-  --references work/data/reference --reps 11 --report work/final-synthetic.json
+  --references work/data/reference --reps 15 --report work/review-final-synthetic.json
 ```
 
 The public examples are used only for validation. The hidden tests are

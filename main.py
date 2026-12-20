@@ -96,28 +96,30 @@ def solve(n, givens, edges):
                             if not queued[y]:
                                 queued[y] = True
                                 queue.append(y)
-                keep = larger[mask]
-                for y in successors[x]:
-                    old = d[y]
-                    new = old & keep
-                    if new != old:
-                        if not new:
-                            return False
-                        d[y] = new
-                        if not queued[y]:
-                            queued[y] = True
-                            queue.append(y)
-                keep = smaller[mask]
-                for y in predecessors[x]:
-                    old = d[y]
-                    new = old & keep
-                    if new != old:
-                        if not new:
-                            return False
-                        d[y] = new
-                        if not queued[y]:
-                            queued[y] = True
-                            queue.append(y)
+                if neighbors := successors[x]:
+                    keep = larger[mask]
+                    for y in neighbors:
+                        old = d[y]
+                        new = old & keep
+                        if new != old:
+                            if not new:
+                                return False
+                            d[y] = new
+                            if not queued[y]:
+                                queued[y] = True
+                                queue.append(y)
+                if neighbors := predecessors[x]:
+                    keep = smaller[mask]
+                    for y in neighbors:
+                        old = d[y]
+                        new = old & keep
+                        if new != old:
+                            if not new:
+                                return False
+                            d[y] = new
+                            if not queued[y]:
+                                queued[y] = True
+                                queue.append(y)
             if not dirty:
                 return True
             pending = dirty
@@ -126,14 +128,17 @@ def solve(n, givens, edges):
                 bit = pending & -pending
                 pending ^= bit
                 unit = units[bit.bit_length() - 1]
-                seen = twice = 0
+                seen = twice = openbits = 0
                 for x in unit:
                     mask = d[x]
                     twice |= seen & mask
                     seen |= mask
+                    if mask & (mask - 1):
+                        openbits |= mask
                 if seen != full:
                     return False
-                unique = seen & ~twice
+                # Unique values already fixed in singleton cells need no scan.
+                unique = openbits & ~twice
                 if unique:
                     for x in unit:
                         mask = d[x]

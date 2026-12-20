@@ -30,9 +30,9 @@ def geometry(n):
 
 def solve(n, givens, edges):
     size, full, units, peers, unitbits, smaller, larger, counts = geometry(n)
-    successors = [[] for _ in range(size)]
-    predecessors = [[] for _ in range(size)]
     if edges:
+        successors = [[] for _ in range(size)]
+        predecessors = [[] for _ in range(size)]
         indegree = [0] * size
         for a, b in edges:
             successors[a].append(b)
@@ -151,6 +151,61 @@ def solve(n, givens, edges):
                                 queued[x] = True
                                 queue.append(x)
 
+    if not edges:
+        # Pure Latin puzzles avoid graph allocation and per-cell edge checks.
+        def propagate(d, queue):
+            queued = [False] * size
+            for x in queue:
+                queued[x] = True
+            dirty = 0
+            while True:
+                while queue:
+                    x = queue.pop()
+                    queued[x] = False
+                    mask = d[x]
+                    dirty |= unitbits[x]
+                    if not mask & (mask - 1):
+                        keep = full ^ mask
+                        for y in peers[x]:
+                            old = d[y]
+                            new = old & keep
+                            if new != old:
+                                if not new:
+                                    return False
+                                d[y] = new
+                                if not queued[y]:
+                                    queued[y] = True
+                                    queue.append(y)
+                if not dirty:
+                    return True
+                pending = dirty
+                dirty = 0
+                while pending:
+                    bit = pending & -pending
+                    pending ^= bit
+                    unit = units[bit.bit_length() - 1]
+                    seen = twice = openbits = 0
+                    for x in unit:
+                        mask = d[x]
+                        twice |= seen & mask
+                        seen |= mask
+                        if mask & (mask - 1):
+                            openbits |= mask
+                    if seen != full:
+                        return False
+                    unique = openbits & ~twice
+                    if unique:
+                        for x in unit:
+                            mask = d[x]
+                            forced = mask & unique
+                            if forced and forced != mask:
+                                if forced & (forced - 1):
+                                    return False
+                                d[x] = forced
+                                if not queued[x]:
+                                    queued[x] = True
+                                    queue.append(x)
+
     def search(d, queue):
         if not propagate(d, queue):
             return None
@@ -182,8 +237,8 @@ def solve(n, givens, edges):
 
 
 def main():
-    input_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    input_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     filename = next(name for name in os.listdir(input_dir) if name.endswith(".in"))
     with open(os.path.join(input_dir, filename), "rb") as source:
         tokens = iter(map(int, source.read().split()))

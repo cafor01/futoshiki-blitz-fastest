@@ -24,6 +24,10 @@ queue. Empty inequality adjacency lists skip both iteration and bound lookups.
 Dirty-unit scans track values in unresolved cells, so they avoid a second scan
 when all unique values are already fixed singletons.
 
+Puzzles without inequalities use a separate propagation function that omits
+edge checks and graph allocation. It retains the same singleton, hidden-single,
+and unit-union deductions and the same deterministic search order.
+
 Search branches on a cell with the fewest candidates, tries values in a
 deterministic ascending order, and backtracks on contradiction. Branches copy
 the domain list; this was faster than trail-and-undo bookkeeping in local
@@ -42,7 +46,8 @@ python3 -P -s main.py
 
 The input directory must contain one `<id>.in` file. The solver writes
 `<id>.out` to the output directory, creating that directory if necessary.
-Defaults are `/input` and `/output`. Input is read from the file, not stdin;
+Unset or empty directory variables default to `/input` and `/output`.
+Input is read from the file, not stdin;
 the working directory need not contain the input or the program.
 
 Python 3.13 is the target runtime. No packages, network access, generated
@@ -90,25 +95,25 @@ and wall time includes scheduling delays on this shared machine.
 
 | File / batch | Puzzles | Median CPU | Median wall | Maximum wall |
 | --- | ---: | ---: | ---: | ---: |
-| `ex1-brief` | 1 | 18.56 | 18.71 | 19.77 |
-| `ex2-edges` | 9 | 20.44 | 20.61 | 21.03 |
-| `p1-practice` | 31 | 25.72 | 25.93 | 27.37 |
-| Extra clues | 25 | 23.03 | 23.32 | 24.21 |
-| Hard 8×8 | 8 | 22.46 | 22.70 | 26.60 |
-| Many-inequality 8×8 | 20 | 24.82 | 25.03 | 26.34 |
-| Minimal 8×8, batch A | 32 | 27.62 | 28.24 | 31.68 |
-| Minimal 8×8, batch B | 32 | 26.75 | 27.03 | 33.89 |
-| Mixed sizes, batch A | 30 | 26.07 | 26.41 | 35.12 |
-| Mixed sizes, batch B | 30 | 24.68 | 24.96 | 27.00 |
-| Mostly 7×7 | 30 | 22.03 | 22.29 | 23.43 |
-| No inequalities | 30 | 23.01 | 23.30 | 23.95 |
-| Small mixed sizes | 24 | 20.13 | 20.33 | 23.19 |
+| `ex1-brief` | 1 | 19.27 | 19.43 | 26.35 |
+| `ex2-edges` | 9 | 21.21 | 21.61 | 24.85 |
+| `p1-practice` | 31 | 25.79 | 26.10 | 29.82 |
+| Extra clues | 25 | 23.82 | 24.06 | 37.46 |
+| Hard 8×8 | 8 | 23.87 | 24.11 | 26.15 |
+| Many-inequality 8×8 | 20 | 25.69 | 25.97 | 31.58 |
+| Minimal 8×8, batch A | 32 | 26.83 | 27.03 | 57.61 |
+| Minimal 8×8, batch B | 32 | 25.88 | 26.09 | 29.76 |
+| Mixed sizes, batch A | 30 | 24.43 | 24.67 | 26.74 |
+| Mixed sizes, batch B | 30 | 24.62 | 24.85 | 26.58 |
+| Mostly 7×7 | 30 | 21.60 | 21.79 | 22.78 |
+| No inequalities | 30 | 21.69 | 21.91 | 22.43 |
+| Small mixed sizes | 24 | 20.12 | 20.34 | 24.84 |
 
-The slowest measured synthetic run was **0.0351 seconds**, well below the
+The slowest measured synthetic run was **0.0576 seconds**, well below the
 1.9-second cap on this machine. A separately measured do-nothing Python process
 used 19.55 ms median CPU over 31 runs. Timings above include startup and have
-not had that control subtracted. Reports are `../work/review-final-public.json`
-and `../work/review-final-synthetic.json`. These are local timings, not grader
+not had that control subtracted. Reports are `../work/round2-final-public.json`
+and `../work/round2-final-synthetic.json`. These are local timings, not grader
 measurements, and should not be compared across sessions as paired trials.
 
 The initial optimization proceeded through multiple measured iterations.
@@ -224,6 +229,82 @@ startup; solve-validation candidates use 30. Detailed results are in
 `../work/review-validation.json`. Full public, corpus, fuzz, and review-specific
 checks were rerun after integrating the two solver changes.
 
+### Round-two Gemini and GPT review
+
+The round-two proposals were measured against commit `1001abb`, including
+the existing empty-adjacency and hidden-single optimizations. Every variant
+matched the 41 public and 120 generated solutions. The first comparison used
+30 randomly interleaved solve-only CPU repetitions; these are median times.
+
+| Proposal | Public 41 | Corpus 120 | Hard eight | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Round-two baseline | 6.594 ms | 16.509 ms | 3.339 ms | Comparison |
+| Trail undo | 7.610 ms | 19.477 ms | 3.821 ms | Reject; keep copies |
+| Reusable queue epoch markers | 6.680 ms | 16.843 ms | 3.387 ms | Reject |
+| Slice/save/restore domains | 6.748 ms | 16.614 ms | 3.413 ms | Reject |
+| Bitset queue, lowest cell first | 7.629 ms | 19.084 ms | 3.830 ms | Reject |
+| Bitset queue, highest cell first | 7.263 ms | 18.501 ms | 3.746 ms | Reject |
+| Bitset queue plus trail | 8.628 ms | 22.166 ms | 4.311 ms | Reject |
+| Cache last propagated inequality bounds per call | 6.736 ms | 16.773 ms | 3.457 ms | Reject bookkeeping cost |
+| One outer inequality-mode check | 6.699 ms | 16.857 ms | 3.411 ms | Reject |
+| Dedicated no-inequality propagation | 6.620 ms | 16.110 ms | 3.338 ms | Confirm and retain |
+| Naked pairs, all sizes | 7.576 ms | 19.088 ms | 4.160 ms | Reject |
+| Naked pairs, N >= 6 | 7.601 ms | 19.215 ms | 4.121 ms | Reject |
+| Naked pairs, N = 8 only | 7.310 ms | 19.001 ms | 4.156 ms | Reject |
+| MRV ties by inequality degree | 7.954 ms | 18.370 ms | 4.904 ms | Reject |
+| Explicit unit-index local | 6.665 ms | 16.406 ms | 3.384 ms | Reject mixed result |
+| Store `(cell, mask)` snapshots during unit scans | 7.190 ms | 17.670 ms | 3.715 ms | Reject |
+
+The dedicated no-inequality path was confirmed with **80 interleaved
+repetitions**. It avoids allocating adjacency lists and removes both adjacency
+tests from each queue iteration. On the 30-puzzle no-inequality batch, median
+CPU fell from **3.027 to 2.594 ms (14.3%)**; for the full corpus it fell from
+**16.312 to 15.908 ms (2.5%)**. Public medians were essentially unchanged,
+**6.493 versus 6.491 ms**, as were hard-eight medians, **3.301 versus 3.292 ms**.
+The many-inequality batch measured 4.915 versus 4.963 ms, a small regression
+with no propagation-logic change on those puzzles. The aggregate corpus gain
+and repeatable no-edge gain justified the specialization.
+
+Initializing the no-edge queue with only singletons was also tested while
+retaining the initial scan of every unit. Alone it measured 6.540/16.669 ms
+for public/corpus; combined with the specialized path it measured
+6.512/16.123 ms and 2.787 ms for the no-edge batch. The specialized path with
+the original all-cell initial queue was faster, so the queue initialization
+was kept. Triples and matching-based all-different deductions were not added
+after naked pairs lost even on the hard batch. Peer degree is constant for
+fixed N, so adding it or a positive weight to static inequality degree gives
+the same tie order as the tested degree heuristic. Existing mask tables,
+tuple units/peers, dirty bits, parser, and sole `os` import were kept.
+
+The empty-environment fallback is the one robustness fix retained: both
+unset and empty directory variables now use their documented defaults.
+Thirty interleaved whole-main repetitions, including real I/O and exact
+reference checks, gave public/synthetic medians of **7.664/45.751 ms** before
+and **7.566/46.472 ms** after. This is a mixed result, not a speed claim; the
+two expressions run once per file and repair the empty-string path failure.
+All **nine combinations** of unset, empty, and explicitly set input/output
+variables pass with default paths redirected to workspace fixtures. The
+integrated solver matches the measured `special_empty_env` variant exactly
+apart from comments; its solve-only medians were 6.449/15.847 ms for
+public/corpus and 2.608 ms for the no-edge batch in the confirmation run.
+
+Sorting filenames was retested at **7.685/46.049 ms**, and conditional final
+LF handling at **7.600/46.634 ms**, versus the same 7.664/45.751 ms whole-main
+baseline. Neither consistently wins or fixes a valid contest input: the
+contract supplies one file and T >= 1. They remain unchanged. Coordinates
+remain trusted zero-based input, invalid puzzles still raise `ValueError`,
+and no redundant uniqueness check was added. The claimed need for extra
+binary inequality arc consistency was rejected: strict `<` has exactly the
+supports already captured by the endpoint bounds, as the 86,309 exhaustive
+domain-pair checks establish.
+
+Full public byte comparisons, corpus, fuzz, prior review checks, and the new
+fallback checks all pass after integration. Source variants and raw evidence
+remain outside the entry in `../work/round2_variants/`,
+`../work/round2-perf.json`, `../work/round2-confirm.json`,
+`../work/round2-io.json`, and `../work/round2-validation.json`.
+These local measurements do not establish Python 3.13 or hidden-test timings.
+
 To reproduce the local checks from the parent workspace:
 
 ```sh
@@ -231,9 +312,10 @@ python3 work/generate.py
 python3 work/fuzz.py
 python3 work/validate_corpus.py
 python3 work/review_validate.py
-python3 work/validate.py --reps 15 --report work/review-final-public.json
+python3 work/round2_validate.py
+python3 work/validate.py --reps 15 --report work/round2-final-public.json
 python3 work/validate.py --inputs work/data/input \
-  --references work/data/reference --reps 15 --report work/review-final-synthetic.json
+  --references work/data/reference --reps 15 --report work/round2-final-synthetic.json
 ```
 
 The public examples are used only for validation. The hidden tests are
